@@ -1,0 +1,219 @@
+# =============================================================================
+# Antel·AI 客户端 CI 构建（基于官方 rustdesk/rustdesk fork）
+# -----------------------------------------------------------------------------
+# 放置位置：把本文件复制到你的 rustdesk fork 仓库的 .github/workflows/ 目录下，
+#           文件名为 build-antel-client.yml；
+#           同时把 apply_client_brand.sh 复制到仓库根目录（本工作流直接调用它做预填）。
+#           然后 git push / 打 tag 即可触发。
+#
+# 触发：推送 v* tag（如 v1.0.0）或手动 workflow_dispatch。
+#       默认只打 tag 才构建，避免每次 push 烧构建时长；如需 push main 即构建，
+#       把下面 on.push 的注释打开。
+#
+# 产物：每个 job 在 Actions 页面的 Artifacts 里下载（deb / exe / apk）。
+#       也支持自动发布到 Release（取消最底部 release 段的注释）。
+#
+# 重要前提：本 fork 的预填默认值在 libs/hbb_common/src/config.rs（build.rs 不读环境变量），
+#           由 apply_client_brand.sh 把服务器/Key 写死进去（带 ANTEL_BRAND 幂等标记）。
+#           若你已手动改过 config.rs，脚本会跳过对应行。
+#
+# 工具链版本与官方 flutter-build.yml 对齐（已验证可构建）：
+#   Rust 1.75（macOS 需 1.81）、Flutter 3.24.5、NDK r28c、flutter_rust_bridge 由 build.py 自带。
+# =============================================================================
+
+name: Build Antel·AI Client
+
+on:
+  push:
+    tags:
+      - "v*"
+    # branches: [ main ]   # 需要「push main 即构建」时打开此行
+  workflow_dispatch:
+
+permissions:
+  contents: write   # 仅当启用底部「发布到 Release」时才需要
+
+env:
+  RUST_VERSION: "1.75"
+  FLUTTER_VERSION: "3.24.5"
+  NDK_VERSION: "r28c"
+  CARGO_NDK_VERSION: "3.1.2"
+
+jobs:
+  # ---------------------------------------------------------------------------
+  # Linux（ubuntu-22.04，产出 .deb + 裸二进制）
+  # ---------------------------------------------------------------------------
+  build-linux:
+    name: Linux (x86_64)
+    runs-on: ubuntu-22.04
+    steps:
+      - name: Maximize build space
+        run: |
+          sudo rm -rf /opt/ghc /usr/local/lib/android /usr/share/dotnet
+          sudo apt-get update -y && sudo apt-get install -y nasm
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Install Rust ${{ env.RUST_VERSION }}
+        uses: dtolnay/rust-toolchain@v1
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          components: rustfmt
+      - name: Install Flutter ${{ env.FLUTTER_VERSION }}
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+      - name: Brand — inject Antel server/key
+        run: bash apply_client_brand.sh
+      - name: Build (build.py handles flutter_rust_bridge codegen)
+        run: python3 build.py --flutter
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: antel-client-linux
+          path: |
+            *.deb
+            build/release/rustdesk
+            build/*/release/rustdesk
+          if-no-files-found: warn
+
+  # ---------------------------------------------------------------------------
+  # Windows（windows-2022，产出 .exe）
+  # ---------------------------------------------------------------------------
+  build-windows:
+    name: Windows (x86_64)
+    runs-on: windows-2022
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Install Rust ${{ env.RUST_VERSION }}
+        uses: dtolnay/rust-toolchain@v1
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          components: rustfmt
+      - name: Install Flutter ${{ env.FLUTTER_VERSION }}
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+      - name: Brand — inject Antel server/key
+        run: bash apply_client_brand.sh
+      - name: Build (portable, skip zip pack)
+        run: python build.py --portable --flutter --skip-portable-pack
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: antel-client-windows
+          path: |
+            build/*.exe
+            build/**/release/*.exe
+          if-no-files-found: warn
+
+  # ---------------------------------------------------------------------------
+  # Android（ubuntu-24.04，产出分 ABI 的 apk）
+  # 说明：装配较重（NDK + flutter 补丁 + 原生依赖）。已在官方 flutter-build.yml 基础上
+  #       蒸馏，但 Android 构建对 RustDesk 较敏感，首次跑可能需按报错微调。
+  # ---------------------------------------------------------------------------
+  build-android:
+    name: Android (apk)
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Free disk space
+        uses: jlumbroso/free-disk-space@v1.3.1
+        with:
+          tool-cache: false
+          android: false
+          dotnet: true
+          haskell: true
+          large-packages: false
+          docker-images: true
+          swap-storage: false
+      - name: Install native dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y clang cmake curl gcc-multilib g++ g++-multilib \
+            libgtk-3-dev libpulse-dev libva-dev libvdpau-dev libxdo-dev \
+            libxfixes-dev libxcb-randr0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
+            libasound2-dev liblzma-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
+            libayatana-appindicator3-dev libunwind-dev libclang-dev llvm-dev nasm \
+            ninja-build openjdk-17-jdk-headless pkg-config wget
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+      - name: Install Flutter ${{ env.FLUTTER_VERSION }}
+        uses: subosito/flutter-action@v2
+        with:
+          flutter-version: ${{ env.FLUTTER_VERSION }}
+          channel: stable
+      - name: Patch flutter (dropdown menu filter, 3.24.x)
+        shell: bash
+        run: |
+          cd "$(dirname "$(dirname "$(which flutter)")")"
+          PATCH="$GITHUB_WORKSPACE/.github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff"
+          if [ -f "$PATCH" ]; then git apply "$PATCH" || echo "patch skipped"; fi
+      - name: Setup Android NDK ${{ env.NDK_VERSION }}
+        uses: nttld/setup-ndk@v1
+        with:
+          ndk-version: ${{ env.NDK_VERSION }}
+          add-to-path: true
+      - name: Install cargo-ndk ${{ env.CARGO_NDK_VERSION }}
+        run: cargo install cargo-ndk --version ${{ env.CARGO_NDK_VERSION }} --locked
+      - name: Brand — inject Antel server/key
+        run: bash apply_client_brand.sh
+      - name: Build apk (arm64/arm/x64)
+        run: flutter build apk --release --target-platform android-arm64,android-arm,android-x64
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: antel-client-android
+          path: build/app/outputs/flutter-apk/*.apk
+          if-no-files-found: warn
+
+  # ---------------------------------------------------------------------------
+  # macOS / iOS（可选，需要 macOS runner + Apple 签名）
+  # 把下面的 job 取消注释即可启用；macOS 构建需 Rust 1.81（MAC_RUST_VERSION）。
+  # 官方命令参考：
+  #   macOS : ./build.py --flutter --hwcodec --unix-file-copy-paste
+  #   iOS   : flutter build ipa --release --no-codesign   （真机分发需证书/描述文件）
+  # ---------------------------------------------------------------------------
+  # build-macos:
+  #   name: macOS (universal)
+  #   runs-on: macos-14
+  #   steps:
+  #     - uses: actions/checkout@v4
+  #       with: { submodules: recursive }
+  #     - name: Install Rust 1.81
+  #       uses: dtolnay/rust-toolchain@v1
+  #       with: { toolchain: "1.81", components: rustfmt }
+  #     - name: Install Flutter
+  #       uses: subosito/flutter-action@v2
+  #       with: { flutter-version: "3.24.5", channel: stable }
+  #     - name: Brand
+  #       run: bash apply_client_brand.sh
+  #     - name: Build
+  #       run: ./build.py --flutter --hwcodec --unix-file-copy-paste
+  #     - name: Upload
+  #       uses: actions/upload-artifact@v4
+  #       with:
+  #         name: antel-client-macos
+  #         path: build/*.app
+  #         if-no-files-found: warn
+
+  # ---------------------------------------------------------------------------
+  # 可选：自动发布到 GitHub Release（打 v* tag 时）
+  # 取消注释前，确保仓库已开启「Settings → Actions → 允许创建 Release」。
+  # ---------------------------------------------------------------------------
+  # release:
+  #   name: Publish to Release
+  #   needs: [build-linux, build-windows, build-android]
+  #   runs-on: ubuntu-22.04
+  #   steps:
+  #     - uses: actions/download-artifact@v4
+  #       with: { path: artifacts, merge-multiple: true }
+  #     - name: Create Release
+  #       uses: softprops/action-gh-release@v2
+  #       with:
+  #         files: artifacts/**
+  #         tag_name: ${{ github.ref_name }}
