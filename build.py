@@ -285,10 +285,6 @@ def get_features(args):
     if osx:
         if args.screencapturekit:
             features.append('screencapturekit')
-    # On Linux, resolve native deps (opus via magnum-opus, X11/xcb via scrap)
-    # through pkg-config instead of vcpkg. Requires libopus-dev installed.
-    if not windows and not osx:
-        features.append('linux-pkg-config')
     print("features:", features)
     return features
 
