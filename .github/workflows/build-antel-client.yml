@@ -50,7 +50,13 @@ jobs:
       - name: Maximize build space
         run: |
           sudo rm -rf /opt/ghc /usr/local/lib/android /usr/share/dotnet
-          sudo apt-get update -y && sudo apt-get install -y nasm
+          sudo apt-get update -y
+          sudo apt-get install -y nasm \
+            libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
+            libgtk-3-dev libayatana-appindicator3-dev libxdo-dev \
+            libxfixes-dev libxcb-randr0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
+            libasound2-dev libpulse-dev libva-dev libvdpau-dev liblzma-dev \
+            libunwind-dev libclang-dev llvm-dev pkg-config cmake clang
       - uses: actions/checkout@v4
         with:
           submodules: recursive
@@ -74,8 +80,9 @@ jobs:
           name: antel-client-linux
           path: |
             *.deb
-            build/release/rustdesk
-            build/*/release/rustdesk
+            rustdesk-*.deb
+            flutter/build/linux/x64/release/bundle/rustdesk
+            build/linux/x64/release/bundle/rustdesk
           if-no-files-found: warn
 
   # ---------------------------------------------------------------------------
@@ -107,8 +114,10 @@ jobs:
         with:
           name: antel-client-windows
           path: |
-            build/*.exe
-            build/**/release/*.exe
+            rustdesk-*-install.exe
+            rustdesk-*.exe
+            flutter/build/windows/x64/runner/Release/*.exe
+            build/windows/x64/runner/Release/*.exe
           if-no-files-found: warn
 
   # ---------------------------------------------------------------------------
@@ -163,12 +172,13 @@ jobs:
       - name: Brand — inject Antel server/key
         run: bash apply_client_brand.sh
       - name: Build apk (arm64/arm/x64)
+        working-directory: flutter
         run: flutter build apk --release --target-platform android-arm64,android-arm,android-x64
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
           name: antel-client-android
-          path: build/app/outputs/flutter-apk/*.apk
+          path: flutter/build/app/outputs/flutter-apk/*.apk
           if-no-files-found: warn
 
   # ---------------------------------------------------------------------------

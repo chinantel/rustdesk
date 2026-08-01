@@ -65,6 +65,7 @@ fi
 # 已打补丁?
 if "$PY" - "$CONFIG" <<'PY'
 import sys
+if hasattr(sys.stdout,'reconfigure'): sys.stdout.reconfigure(encoding='utf-8')
 p=sys.argv[1]
 t=open(p,encoding='utf-8').read()
 if 'ANTEL_BRAND' in t:
@@ -86,6 +87,7 @@ fi
 
 "$PY" - "$CONFIG" <<'PY'
 import sys
+if hasattr(sys.stdout,'reconfigure'): sys.stdout.reconfigure(encoding='utf-8')
 p=sys.argv[1]
 src=open(p,encoding='utf-8').read()
 
