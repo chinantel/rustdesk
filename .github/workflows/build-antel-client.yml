@@ -41,6 +41,20 @@ env:
 
 jobs:
   # ---------------------------------------------------------------------------
+  # 生成 flutter-rust-bridge（直接复用官方 bridge.yml）
+  # 说明：Android 的 `flutter build apk` 在编译 Dart 前就需要
+  #       flutter/lib/generated_bridge.dart 与 generated_bridge.freezed.dart，
+  #       而这两个文件不入库（gitignore）。官方做法是用独立 job 生成并作为 artifact
+  #       下发；Linux/Windows 走 build.py → cargo build → build.rs 自己生成
+  #       Rust 侧 bridge_generated.rs，无需此 artifact。
+  #       bridge.yml 用 flutter 3.22.3 生成，与 build 阶段 flutter 3.24.5 兼容
+  #       （已在上游 flutter-build.yml 验证）。
+  # ---------------------------------------------------------------------------
+  generate-bridge:
+    name: Generate flutter-rust-bridge
+    uses: ./.github/workflows/bridge.yml
+
+  # ---------------------------------------------------------------------------
   # Linux（ubuntu-22.04，产出 .deb + 裸二进制）
   # ---------------------------------------------------------------------------
   build-linux:
@@ -56,7 +70,7 @@ jobs:
             libgtk-3-dev libayatana-appindicator3-dev libxdo-dev \
             libxfixes-dev libxcb-randr0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
             libasound2-dev libpulse-dev libva-dev libvdpau-dev liblzma-dev \
-            libunwind-dev libclang-dev llvm-dev pkg-config cmake clang
+            libunwind-dev libpam0g-dev libclang-dev llvm-dev pkg-config cmake clang
       - uses: actions/checkout@v4
         with:
           submodules: recursive
@@ -128,6 +142,7 @@ jobs:
   build-android:
     name: Android (apk)
     runs-on: ubuntu-24.04
+    needs: [generate-bridge]
     steps:
       - name: Free disk space
         uses: jlumbroso/free-disk-space@v1.3.1
@@ -147,10 +162,21 @@ jobs:
             libxfixes-dev libxcb-randr0-dev libxcb-shape0-dev libxcb-xfixes0-dev \
             libasound2-dev liblzma-dev libgstreamer1.0-dev libgstreamer-plugins-base1.0-dev \
             libayatana-appindicator3-dev libunwind-dev libclang-dev llvm-dev nasm \
-            ninja-build openjdk-17-jdk-headless pkg-config wget
+            libc6-dev ninja-build openjdk-17-jdk-headless pkg-config wget
       - uses: actions/checkout@v4
         with:
           submodules: recursive
+      - name: Download flutter-rust-bridge artifact (Dart side)
+        uses: actions/download-artifact@v4
+        with:
+          name: bridge-artifact
+          path: .
+      - name: Install Rust ${{ env.RUST_VERSION }}
+        uses: dtolnay/rust-toolchain@v1
+        with:
+          toolchain: ${{ env.RUST_VERSION }}
+          targets: aarch64-linux-android armv7-linux-androideabi x86_64-linux-android
+          components: rustfmt
       - name: Install Flutter ${{ env.FLUTTER_VERSION }}
         uses: subosito/flutter-action@v2
         with:
@@ -163,6 +189,7 @@ jobs:
           PATCH="$GITHUB_WORKSPACE/.github/patches/flutter_3.24.4_dropdown_menu_enableFilter.diff"
           if [ -f "$PATCH" ]; then git apply "$PATCH" || echo "patch skipped"; fi
       - name: Setup Android NDK ${{ env.NDK_VERSION }}
+        id: setup-ndk
         uses: nttld/setup-ndk@v1
         with:
           ndk-version: ${{ env.NDK_VERSION }}
@@ -171,9 +198,37 @@ jobs:
         run: cargo install cargo-ndk --version ${{ env.CARGO_NDK_VERSION }} --locked
       - name: Brand — inject Antel server/key
         run: bash apply_client_brand.sh
-      - name: Build apk (arm64/arm/x64)
-        working-directory: flutter
-        run: flutter build apk --release --target-platform android-arm64,android-arm,android-x64
+      - name: Build Rust libs (.so) for each ABI
+        env:
+          ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
+          ANDROID_NDK_ROOT: ${{ steps.setup-ndk.outputs.ndk-path }}
+        run: |
+          ./flutter/ndk_arm64.sh
+          ./flutter/ndk_arm.sh
+          ./flutter/ndk_x64.sh
+          mkdir -p flutter/android/app/src/main/jniLibs/arm64-v8a \
+                   flutter/android/app/src/main/jniLibs/armeabi-v7a \
+                   flutter/android/app/src/main/jniLibs/x86_64
+          cp target/aarch64-linux-android/release/liblibrustdesk.so flutter/android/app/src/main/jniLibs/arm64-v8a/librustdesk.so
+          cp target/armv7-linux-androideabi/release/liblibrustdesk.so flutter/android/app/src/main/jniLibs/armeabi-v7a/librustdesk.so
+          cp target/x86_64-linux-android/release/liblibrustdesk.so flutter/android/app/src/main/jniLibs/x86_64/librustdesk.so
+      - name: Build universal apk
+        env:
+          ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
+          ANDROID_NDK_ROOT: ${{ steps.setup-ndk.outputs.ndk-path }}
+          JAVA_HOME: /usr/lib/jvm/java-17-openjdk-amd64
+        run: |
+          export PATH=/usr/lib/jvm/java-17-openjdk-amd64/bin:$PATH
+          # 加大 Gradle JVM 内存，避免 CI OOM
+          sed -i "s/org.gradle.jvmargs=-Xmx1024M/org.gradle.jvmargs=-Xmx2g/g" ./flutter/android/gradle.properties
+          # 没有发布签名密钥，临时改用 debug 签名配置（仅影响签名，不影响 release 构建类型）
+          sed -i "s/signingConfigs.release/signingConfigs.debug/g" ./flutter/android/app/build.gradle
+          cp ${ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/aarch64-linux-android/libc++_shared.so ./flutter/android/app/src/main/jniLibs/arm64-v8a/
+          cp ${ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/arm-linux-androideabi/libc++_shared.so ./flutter/android/app/src/main/jniLibs/armeabi-v7a/
+          cp ${ANDROID_NDK_HOME}/toolchains/llvm/prebuilt/linux-x86_64/sysroot/usr/lib/x86_64-linux-android/libc++_shared.so ./flutter/android/app/src/main/jniLibs/x86_64/
+          pushd flutter
+          flutter build apk --release --target-platform android-arm64,android-arm,android-x64
+          popd
       - name: Upload artifacts
         uses: actions/upload-artifact@v4
         with:
