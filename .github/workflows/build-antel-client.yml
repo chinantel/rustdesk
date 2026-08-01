@@ -90,13 +90,12 @@ jobs:
           vcpkgDirectory: /opt/artifacts/vcpkg
           vcpkgGitCommitId: 120deac3062162151622ca4860575a33844ba10b
           runVcpkgInstall: false
-      - name: Install vcpkg deps (opus + libyuv + libvpx) for Linux x64
+      - name: Install vcpkg deps (opus + libyuv + libvpx + aom) for Linux x64
         run: |
           # 临时移走 vcpkg.json 走 classic 模式（manifest 模式禁止命令行指定包名）
-          # 只装 scrap/magnum-opus 需要的 3 个库：opus(magnum-opus) + libyuv + libvpx(scrap 的 vp8 绑定)
-          # hwcodec 已关，不需要 ffmpeg/aom/mfx，避免巨量交叉编译
+          # scrap 无条件需要 opus(magnum-opus) + libyuv + libvpx(vp8) + aom(AV1)；hwcodec 已关故不要 ffmpeg/mfx
           mv vcpkg.json /tmp/vcpkg.json.bak
-          $VCPKG_ROOT/vcpkg install opus libyuv libvpx --triplet x64-linux \
+          $VCPKG_ROOT/vcpkg install opus libyuv libvpx aom --triplet x64-linux \
             --overlay-ports=./res/vcpkg --overlay-triplets=./res/vcpkg-triplets \
             --x-install-root="$VCPKG_ROOT/installed"
           mv /tmp/vcpkg.json.bak vcpkg.json
@@ -143,13 +142,13 @@ jobs:
           vcpkgDirectory: C:\vcpkg
           vcpkgGitCommitId: 120deac3062162151622ca4860575a33844ba10b
           runVcpkgInstall: false
-      - name: Install vcpkg deps (opus + libyuv + libvpx) for Windows x64
+      - name: Install vcpkg deps (opus + libyuv + libvpx + aom) for Windows x64
         shell: bash
         env:
           VCPKG_DEFAULT_HOST_TRIPLET: x64-windows-static
         run: |
           mv vcpkg.json "$RUNNER_TEMP/vcpkg.json.bak"
-          $VCPKG_ROOT/vcpkg install opus libyuv libvpx --triplet x64-windows-static \
+          $VCPKG_ROOT/vcpkg install opus libyuv libvpx aom --triplet x64-windows-static \
             --overlay-ports=./res/vcpkg --overlay-triplets=./res/vcpkg-triplets \
             --x-install-root="$VCPKG_ROOT/installed"
           mv "$RUNNER_TEMP/vcpkg.json.bak" vcpkg.json
@@ -241,10 +240,10 @@ jobs:
           ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
           ANDROID_NDK_ROOT: ${{ steps.setup-ndk.outputs.ndk-path }}
         run: |
-          # classic 模式 + overlay，装 opus/libyuv/libvpx（libvpx 是 scrap 的 vp8 绑定，hwcodec 已关故不要 ffmpeg）
+          # classic 模式 + overlay，装 opus/libyuv/libvpx/aom（hwcodec 已关故不要 ffmpeg/mfx）
           mv vcpkg.json /tmp/vcpkg.json.bak
           for T in arm64-android arm-neon-android x64-android; do
-            $VCPKG_ROOT/vcpkg install opus libyuv libvpx --triplet "$T" \
+            $VCPKG_ROOT/vcpkg install opus libyuv libvpx aom --triplet "$T" \
               --overlay-ports=./res/vcpkg --overlay-triplets=./res/vcpkg-triplets \
               --x-install-root="$VCPKG_ROOT/installed"
           done
