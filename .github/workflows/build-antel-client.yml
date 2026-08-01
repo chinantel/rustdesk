@@ -177,8 +177,8 @@ jobs:
           path: |
             rustdesk-*-install.exe
             rustdesk-*.exe
-            flutter/build/windows/x64/runner/Release/*.exe
-            build/windows/x64/runner/Release/*.exe
+            flutter/build/windows/x64/runner/Release
+            build/windows/x64/runner/Release
           if-no-files-found: warn
 
   # ---------------------------------------------------------------------------
