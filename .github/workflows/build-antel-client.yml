@@ -36,7 +36,7 @@ permissions:
 env:
   RUST_VERSION: "1.75"
   FLUTTER_VERSION: "3.24.5"
-  NDK_VERSION: "r27c"
+  NDK_VERSION: "r28c"
   CARGO_NDK_VERSION: "3.1.2"
 
 jobs:
@@ -247,15 +247,16 @@ jobs:
           vcpkgDirectory: /opt/artifacts/vcpkg
           vcpkgGitCommitId: 120deac3062162151622ca4860575a33844ba10b
           runVcpkgInstall: false
-      - name: Install vcpkg deps (opus + libyuv + libvpx) for Android ABIs
+      - name: Install vcpkg deps (opus + libyuv + libvpx + aom + oboe + cpu-features) for Android ABIs
         env:
           ANDROID_NDK_HOME: ${{ steps.setup-ndk.outputs.ndk-path }}
           ANDROID_NDK_ROOT: ${{ steps.setup-ndk.outputs.ndk-path }}
         run: |
-          # classic 模式 + overlay，装 opus/libyuv/libvpx/aom（hwcodec 已关故不要 ffmpeg/mfx）
+          # classic 模式 + overlay，装 scrap 音频/编解码依赖（hwcodec 已关故不要 ffmpeg/mfx）
+          # oboe + cpu-features 是 build.rs install_android_deps 链 -loboe 的来源（NDK 无 oboe 端口，须由 vcpkg 提供）
           mv vcpkg.json /tmp/vcpkg.json.bak
           for T in arm64-android arm-neon-android x64-android; do
-            $VCPKG_ROOT/vcpkg install opus libyuv libvpx aom --triplet "$T" \
+            $VCPKG_ROOT/vcpkg install opus libyuv libvpx aom oboe cpu-features --triplet "$T" \
               --overlay-ports=./res/vcpkg --overlay-triplets=./res/vcpkg-triplets \
               --x-install-root="$VCPKG_ROOT/installed"
           done
